@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Munshi Privacy</title>
+<meta name="description" content="How Munshi keeps a trader's khata safe: encrypted, never sold, deletable any time.">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tiro+Devanagari+Hindi&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root {
+  --paper: #fbfcfe; --ink: #1d2433; --muted: #5d6779; --rule: #d7e2f3; --margin: #e0566a;
+  --bahi: #a4232f; --ok: #1f7a4d; --chip: #eef3fb; --card: #ffffff;
+  --display: "Tiro Devanagari Hindi", Georgia, serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --paper: #12161f; --ink: #e6ebf5; --muted: #9aa5ba; --rule: #222b3b; --margin: #d4566a;
+    --bahi: #ef7a83; --ok: #5fcf95; --chip: #1b2231; --card: #171d29; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --paper: #12161f; --ink: #e6ebf5; --muted: #9aa5ba; --rule: #222b3b; --margin: #d4566a;
+  --bahi: #ef7a83; --ok: #5fcf95; --chip: #1b2231; --card: #171d29; color-scheme: dark; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background-color: var(--paper); background-image: repeating-linear-gradient(to bottom, transparent 0 31px, var(--rule) 31px 32px);
+  color: var(--ink); font: 16px/1.6 var(--body); padding-bottom: 72px; }
+a { color: inherit; }
+.page { max-width: 760px; margin: 0 auto; padding: 40px 16px 0 26px; position: relative; }
+.page::before { content: ""; position: absolute; top: 0; bottom: -72px; left: 8px; width: 2px; background: var(--margin); opacity: .55; }
+@media (min-width: 720px) { .page { padding-inline: 64px 32px; } .page::before { left: 40px; } }
+h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.2; margin: 0; }
+h1 { font-size: clamp(2.2rem, 6vw, 3.2rem); }
+h1 em { font-style: normal; color: var(--bahi); }
+h2 { font-size: 1.5rem; margin-top: 44px; }
+p { margin: 10px 0 0; }
+.muted { color: var(--muted); }
+.eyebrow { font: 600 .74rem/1 var(--body); letter-spacing: .12em; text-transform: uppercase; color: var(--bahi); }
+.cards { display: grid; gap: 12px; margin-top: 22px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 640px) { .cards { grid-template-columns: 1fr 1fr; } }
+.card { background: var(--card); border: 1px solid var(--rule); border-radius: 14px; padding: 16px 18px; }
+.card b { display: block; font-size: 1.05rem; }
+.card .hi { font-family: var(--display); font-size: 1.1rem; }
+ul { padding-left: 20px; margin: 10px 0 0; }
+li + li { margin-top: 6px; }
+code { background: var(--chip); border-radius: 6px; padding: 1px 6px; font-size: .92em; }
+.note { background: var(--chip); border-radius: 12px; padding: 14px 16px; margin-top: 16px; }
+footer { margin-top: 48px; font-size: .9rem; }
+</style>
+</head>
+<body>
+<main class="page">
+  <span class="eyebrow">Munshi · मुंशी</span>
+  <h1 style="margin-top:10px">आपका खाता, <em>सिर्फ़ आपका।</em></h1>
+  <p class="muted">Your khata is yours alone. Updated 21 October 2026.</p>
+
+  <div class="cards">
+    <div class="card">🔒 <b class="hi">ताला-बंद रखा जाता है</b>Stored encrypted (AES-256). A stolen disk or backup can't be read.</div>
+    <div class="card">🚫 <b class="hi">कभी बेचा नहीं जाता</b>No ads. Your khata is never sold or shown to anyone.</div>
+    <div class="card">🗑️ <b class="hi">फ़ोटो और आवाज़ तुरंत मिटती है</b>Photos and voice notes are deleted right after reading.</div>
+    <div class="card">✋ <b class="hi">आपका हक़</b><code>/export</code> takes it all. <code>/delete</code> erases it.</div>
+  </div>
+
+  <h2>What Munshi keeps</h2>
+  <ul>
+    <li>Your Telegram id, shop name and chosen language.</li>
+    <li>The entries you confirmed with ✅: customer names, amounts, dates, and the line you typed or said.</li>
+    <li>The last few messages, so "usne 500 diye" knows who "usne" is.</li>
+  </ul>
+
+  <h2>What Munshi does not keep</h2>
+  <ul>
+    <li>Photos of your diary and your voice notes: read once, then deleted.</li>
+    <li>Your phone number, contacts or location. Munshi never asks for them.</li>
+    <li>Anything in the server logs except timing: no names, amounts or message text.</li>
+  </ul>
+
+  <h2>Who else sees a message</h2>
+  <p>To read a line or a diary photo, Munshi sends it to an AI model, <b>Google Gemma 4</b>, through Google's Gemini API. Totals and balances are never done by the AI; they are calculated by Munshi's own code.</p>
+  <div class="note">Plain truth: on Google's free plan, Google may use what is sent to it to improve its products. For the paid launch Munshi moves to a paid, private model service whose terms say your data is not used for training, and this page will say so.</div>
+  <p>Voice notes are turned into text on Munshi's own server (open-weight Whisper). They never go to another company.</p>
+
+  <h2>Safety and backups</h2>
+  <ul>
+    <li>Every khata is encrypted on a server in India. Only the owner holds the key.</li>
+    <li>A daily copy is kept for 30 days, and an encrypted backup is made every night, so a broken server doesn't lose your khata.</li>
+    <li>Each trader's khata is separate. No trader can see another's.</li>
+  </ul>
+
+  <h2>Your rights</h2>
+  <ul>
+    <li><b>See it all:</b> <code>/export</code> sends your full khata as a file.</li>
+    <li><b>Fix a mistake:</b> <code>/last</code> then <code>galti 3</code>. Old entries are cancelled with a reversing entry, never silently changed.</li>
+    <li><b>Delete:</b> <code>/delete</code>. For 30 days <code>/wapas</code> brings it back; after that it is erased for good, including backups.</li>
+    <li><b>Stop evening messages:</b> <code>/shaam band</code>.</li>
+  </ul>
+
+  <h2>Questions or a complaint</h2>
+  <p>Write to Munshi's owner, Shiwans: <a href="https://github.com/Shiwans">github.com/Shiwans</a>. Munshi follows India's Digital Personal Data Protection Act, 2023.</p>
+
+  <footer class="muted"><a href="./">← Munshi</a> · Open source (MIT): <a href="https://github.com/Shiwans/Munshi">github.com/Shiwans/Munshi</a></footer>
+</main>
+</body>
+</html>

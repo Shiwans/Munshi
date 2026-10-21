@@ -113,12 +113,14 @@ TOTAL  55/57 customer rows exact (96%)
 
 ```
 src/core   ledger.js · money.js · parse.js · gate.js · report.js · store.js · match.js · prompts.js
-src/ai     provider.js · gemma.js · local.js · whisper.js · image.js
-src/bot    handler.js (channel-agnostic) · telegram.js (adapter)
+src/core   crypto.js (AES-256-GCM at rest) · access.js (invites, daily caps)
+src/ai     provider.js · gemma.js · openai.js · local.js · whisper.js · image.js
+src/bot    handler.js (channel-agnostic) · telegram.js (adapter, jobs, health) · admin.js (owner commands)
+scripts/   keygen · restore · encrypt-existing · whisper_worker.py (faster-whisper on a server)
 src/cli.js            same handler from the terminal
 skills/munshi-ledger  Agent Skill (agentskills.io spec)
 eval/                 diary accuracy check (real pages vs answer key)
-test/                 node:test — 36 tests
+test/                 node:test — 44 tests
 ```
 
 **Storage**: one JSON file per trader, `data/<telegram-user-id>.json`, with `profile`, `customers`, `entries`,
@@ -127,6 +129,28 @@ writes a dated snapshot to `backups/<trader>/<date>.json` (`MUNSHI_BACKUP_DIR` c
 drive). `/delete` moves the khata to `trash/`; `/wapas` restores it. Each trader only ever sees their own file: every
 model call is built from that trader's data alone.
 Voice audio and the khata never leave the laptop; with `MUNSHI_PROVIDER=local`, message text and photos don't either.
+
+## Production (data safety)
+
+Munshi runs on one small server with `docker compose up -d` — see **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+
+| | How |
+|---|---|
+| **Encrypted at rest** | Every khata, daily copy and backup is AES-256-GCM with `MUNSHI_DATA_KEY`; files are owner-only (0600). Old plain files are encrypted on their next save (`npm run encrypt-existing` does all at once). |
+| **Off-site backup** | Every night at 02:30 IST one encrypted `.mns` snapshot of all khatas goes to the owner's Telegram. `npm run restore -- file.mns --check` proves it opens. |
+| **Retention** | Daily copies kept 30 days; `/delete` is undoable with `/wapas` for 30 days, then erased for good, backups included. |
+| **No content in logs** | Log lines carry a hashed id, the message kind and the time taken: never names, amounts or text. Photos and voice notes are deleted right after reading. |
+| **Consent and rights** | The welcome shows a privacy line before the language choice; `/privacy`, `/export`, `/delete`, `/wapas`. [Privacy page](https://shiwans.github.io/Munshi/privacy.html). |
+| **Who gets in** | `MUNSHI_ACCESS=invite`: the owner sends `/invite 5 Dadar` and forwards the one-tap link on WhatsApp; strangers get a polite "invite only". |
+| **Cost and abuse caps** | Per trader per day (300 messages, 40 photos, 60 voice notes) and one shared daily model-call cap. |
+| **Owner in the loop** | `/stats`, `/invite`, `/invites`, `/backup`, `/broadcast` (with a preview), and alerts on errors, caps, low disk and failed backups. |
+| **Stays up** | Docker restart policy, `/healthz` health check, clean shutdown that finishes messages in progress, missed messages answered after a restart. |
+| **Traders' day** | Evening summary at 20:30 on days with entries (`/shaam band` to stop). |
+
+Model choice: the Gemini API's free tier serves Gemma 4, but Google may use free-tier content to improve its products.
+`MUNSHI_PROVIDER=openai` points Munshi at any OpenAI-compatible host serving Gemma 4 (e.g. Vertex AI's `gemma-4-26b-a4b-it-maas`
+or another paid host with a no-training policy) without touching the rest of the code. WhatsApp: steps and costs in
+[docs/WHATSAPP.md](docs/WHATSAPP.md).
 
 ## Run
 
@@ -147,7 +171,8 @@ Optional injection gate: `uv tool install --python 3.12 "laya[serve]"` then
 `LAYA_HOST=127.0.0.1 LAYA_MODELS=multilingual LAYA_PRELOAD=1 LAYA_DEVICE=mps laya-serve` (binds to localhost only).
 Without it, the code gate works alone.
 
-Voice needs `ffmpeg` and `uv` (Whisper runs via `uvx --python 3.12 --from mlx-whisper mlx_whisper`, Apple Silicon).
+Voice needs `ffmpeg`. On a Mac it uses `uv` (`uvx --python 3.12 --from mlx-whisper mlx_whisper`, Apple Silicon); on a Linux
+server (`WHISPER_BACKEND=faster`, set in Docker) one long-lived `faster-whisper` worker on the CPU.
 
 CLI, same brain:
 
@@ -171,7 +196,7 @@ node src/cli.js hisaab today
 6. This README and `skills/munshi-ledger/SKILL.md`.
 
 ## Roadmap
-- **WhatsApp adapter** next: the handler is channel-agnostic, so it is one more file beside `telegram.js`.
+- **WhatsApp adapter** next: the handler is channel-agnostic, so it is one more file beside `telegram.js` ([plan and costs](docs/WHATSAPP.md)).
 - SQLite storage (one file, no server) once there are many traders; reminders for old udhaar, PDF statement to forward, several users per shop, item-wise rate history.
 
 ## License

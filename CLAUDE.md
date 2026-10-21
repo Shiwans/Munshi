@@ -26,12 +26,19 @@ of the handwritten diary page becomes a khata (customers, udhaar, payments, dail
 6. **Provider interface only.** `src/ai/provider.js` exposes `chat({system, messages, tools, images})`;
    `gemma.js` and `local.js` implement it. `handler.js` never imports an SDK.
 7. **Secrets only in `.env`.** Never log them. `data/` and `.env` are gitignored.
+8. **Data on disk goes through `store.readJson/writeJson`** (encrypted with `MUNSHI_DATA_KEY`, 0600). Logs carry `tag(id)`
+   and timings only: never a Telegram id, a name, an amount or message text.
+9. **Every trader-facing string exists in all five languages** in `prompts.js`.
 
 ## Layout
 ```
 src/core   ledger.js (pure math) · store.js (JSON per trader) · match.js (aliases → fuzzy → embeddings) · prompts.js
 src/ai     provider.js · gemma.js · local.js · whisper.js
-src/bot    handler.js (channel-agnostic) · telegram.js (adapter)
+src/core   crypto.js (encryption at rest) · access.js (invites, daily caps)
+src/ai     openai.js (any OpenAI-compatible host)
+src/bot    handler.js (channel-agnostic) · telegram.js (adapter, scheduled jobs, /healthz) · admin.js (owner commands)
+scripts/   keygen · restore · encrypt-existing · whisper_worker.py
+docs/DEPLOY.md (server) · docs/WHATSAPP.md (go-live steps, costs) · docs/privacy.html
 src/cli.js        CLI used by the agent skill and for quick tests
 skills/munshi-ledger   Agent Skill (agentskills.io spec)
 test/      node:test
@@ -46,8 +53,8 @@ MUNSHI_PROVIDER=local npm run dev   # same bot on the laptop's Qwen
 ```
 
 ## Don't
-- Add a DB, a web UI, or WhatsApp before the README is done.
+- Add a DB or a web UI. WhatsApp follows docs/WHATSAPP.md.
 - Edit or delete confirmed entries. Let the model do arithmetic. Guess when totals disagree — ask.
 - Commit `.env` or anything under `data/`.
 
-Commit small and often with clear messages; hack-day judges read the log.
+Commit small and often with clear messages. Production: `docker compose up -d --build` on the server (docs/DEPLOY.md).
