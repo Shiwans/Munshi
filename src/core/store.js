@@ -1,9 +1,12 @@
 // One JSON file per trader in data/<traderId>.json. Atomic writes (tmp + rename). No database.
+// With MUNSHI_DATA_KEY set, every file on disk is AES-256-GCM encrypted (src/core/crypto.js). Files are owner-only (0600).
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { seal, open } from './crypto.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const DATA_DIR = process.env.MUNSHI_DATA_DIR || path.join(ROOT, 'data');
@@ -37,35 +40,114 @@ export function exists(traderId) {
   return fs.existsSync(fileFor(traderId));
 }
 
+// read/write any data file: decrypts sealed files, encrypts when a key is set, atomic, owner-only
+export function readJson(f) {
+  return JSON.parse(open(fs.readFileSync(f)).toString('utf8'));
+}
+
+export function writeJson(f, obj) {
+  fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+  const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, seal(JSON.stringify(obj)), { mode: 0o600 });
+  fs.renameSync(tmp, f);
+}
+
 export function load(traderId) {
   const f = fileFor(traderId);
   if (!fs.existsSync(f)) return defaults();
-  const raw = JSON.parse(fs.readFileSync(f, 'utf8'));
+  const raw = readJson(f);
   const d = defaults();
   return { ...d, ...raw, profile: { ...d.profile, ...(raw.profile || {}) } };
 }
 
 export function save(traderId, data) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const f = fileFor(traderId);
-  const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
-  const json = JSON.stringify(data, null, 2);
-  fs.writeFileSync(tmp, json);
-  fs.renameSync(tmp, f);
-  backup(traderId, json);
+  writeJson(fileFor(traderId), data);
+  backup(traderId, data);
 }
 
-function backup(traderId, json) {
+function backup(traderId, data) {
   try {
-    const dir = path.join(BACKUP_DIR, safeId(traderId));
-    fs.mkdirSync(dir, { recursive: true });
-    const f = path.join(dir, `${nowIST().date}.json`);
-    const tmp = `${f}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, json);
-    fs.renameSync(tmp, f);
+    writeJson(path.join(BACKUP_DIR, safeId(traderId), `${nowIST().date}.json`), data);
   } catch (err) {
     console.error('[backup]', err.message); // a failed backup never blocks the trader
   }
+}
+
+// every trader with a khata (system files start with "_")
+export function listTraders() {
+  if (!fs.existsSync(DATA_DIR)) return [];
+  return fs.readdirSync(DATA_DIR).filter((f) => f.endsWith('.json') && !f.startsWith('_')).map((f) => f.slice(0, -5));
+}
+
+// small shared state (invites, usage counters) in data/_system/<name>.json, encrypted like everything else
+export function loadSystem(name, fallback = {}) {
+  const f = path.join(DATA_DIR, '_system', `${name}.json`);
+  return fs.existsSync(f) ? readJson(f) : structuredClone(fallback);
+}
+export function saveSystem(name, obj) {
+  writeJson(path.join(DATA_DIR, '_system', `${name}.json`), obj);
+}
+
+// --- retention ------------------------------------------------------------------
+// Daily snapshots older than `days` are pruned; deleted khatas are erased for good after `days` (the /wapas window).
+const ageDays = (ms) => (Date.now() - ms) / 86400000;
+
+export function pruneBackups(days = Number(process.env.MUNSHI_KEEP_DAYS || 30)) {
+  let removed = 0;
+  if (!fs.existsSync(BACKUP_DIR)) return removed;
+  const cutoff = nowIST(new Date(Date.now() - days * 86400000)).date;
+  for (const id of fs.readdirSync(BACKUP_DIR)) {
+    const dir = path.join(BACKUP_DIR, id);
+    if (!fs.statSync(dir).isDirectory()) continue;
+    for (const f of fs.readdirSync(dir)) {
+      if (/^\d{4}-\d{2}-\d{2}\.json$/.test(f) && f.slice(0, 10) < cutoff) fs.rmSync(path.join(dir, f)), removed++;
+    }
+  }
+  return removed;
+}
+
+export function purgeTrash(days = Number(process.env.MUNSHI_KEEP_DAYS || 30)) {
+  let removed = 0;
+  if (!fs.existsSync(TRASH_DIR)) return removed;
+  for (const d of fs.readdirSync(TRASH_DIR)) {
+    const deletedAt = Number(d.split('--')[1]);
+    if (deletedAt && ageDays(deletedAt) > days) fs.rmSync(path.join(TRASH_DIR, d), { recursive: true, force: true }), removed++;
+  }
+  return removed;
+}
+
+// --- off-site snapshot ----------------------------------------------------------------
+// One file with every khata (+ system state), gzipped then sealed with the data key. Sent to the owner's Telegram
+// every night: off-site, free, and unreadable to anyone without MUNSHI_DATA_KEY.
+export function snapshot() {
+  const traders = {};
+  for (const id of listTraders()) traders[id] = readJson(path.join(DATA_DIR, `${id}.json`));
+  const system = {};
+  const sys = path.join(DATA_DIR, '_system');
+  if (fs.existsSync(sys)) for (const f of fs.readdirSync(sys).filter((x) => x.endsWith('.json'))) system[f.slice(0, -5)] = readJson(path.join(sys, f));
+  const body = { v: 1, createdAt: nowIST().ts, traders, system };
+  return { buffer: seal(zlib.gzipSync(JSON.stringify(body))), traders: Object.keys(traders).length };
+}
+
+export function readSnapshot(buf) {
+  const body = JSON.parse(zlib.gunzipSync(open(buf)).toString('utf8'));
+  if (body.v !== 1 || !body.traders) throw new Error('not a Munshi snapshot');
+  return body;
+}
+
+// writes a snapshot back. Existing khatas are kept unless overwrite=true.
+export function restoreSnapshot(buf, { overwrite = false } = {}) {
+  const body = readSnapshot(buf);
+  const out = { restored: 0, skipped: 0 };
+  for (const [id, data] of Object.entries(body.traders)) {
+    if (exists(id) && !overwrite) { out.skipped++; continue; }
+    writeJson(fileFor(id), data);
+    out.restored++;
+  }
+  for (const [name, obj] of Object.entries(body.system || {})) {
+    if (overwrite || !fs.existsSync(path.join(DATA_DIR, '_system', `${name}.json`))) saveSystem(name, obj);
+  }
+  return out;
 }
 
 export function remove(traderId) {
