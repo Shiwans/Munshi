@@ -253,3 +253,23 @@ test('Laya layer: blocks role-change attempts the code gate let through; never j
   assert.match(ok, /पैसे मिले · ₹1,500/);
   await h.handleMessage({ traderId: 'L', text: 'nahi' });
 });
+
+test('privacy line in the welcome, /privacy, /shaam and the evening summary', async () => {
+  const [w] = await handleMessage({ traderId: 'pv', text: '/start' });
+  assert.match(w.text, /encrypted[\s\S]*\/privacy[\s\S]*Kaunsi bhasha/);
+  const [p] = await say('pv', '/privacy');
+  assert.match(p, /Google Gemma/);
+  assert.match(p, /\/delete/);
+  const { eveningSummary } = await import('../src/bot/handler.js');
+  assert.equal(eveningSummary('pv', '2026-10-11'), null, 'no entries → no evening message');
+  await say('pv', 'Sagar 72kg 28 rate udhaar');
+  queue.push(rec({ type: 'sale', customer: 'Sagar', qty: 72, unit: 'kg', rate: 28, paid: false }));
+  await say('pv', 'Sagar 72 kilo 28 ke bhav udhaar diya');
+  await say('pv', 'haan');
+  const ev = eveningSummary('pv', '2026-10-11');
+  assert.match(ev.text, /Aaj ka hisaab[\s\S]*₹2,016[\s\S]*\/shaam band/);
+  assert.match(await say('pv', '/shaam band').then((r) => r[0]), /band/);
+  assert.equal(eveningSummary('pv', '2026-10-11'), null);
+  await say('pv', '/shaam chalu');
+  assert.ok(eveningSummary('pv', '2026-10-11'));
+});

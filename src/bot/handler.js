@@ -32,6 +32,7 @@ export function createHandler({ chat = provider.chat, transcribe = null, today =
       try {
         input = (await transcribe(audio)).trim();
       } catch (err) {
+        if (err.message === 'voice off') return [L.voiceOff];
         console.error('[whisper]', err.message);
         return [L.tryAgain];
       }
@@ -59,13 +60,21 @@ export function createHandler({ chat = provider.chat, transcribe = null, today =
   // --- routing ---------------------------------------------------------------
   async function route({ data, input, image, L, firstTime }) {
     const say = (...r) => ({ replies: r });
+    let cmd;
 
     if (/^\/start\b/.test(input)) return say(welcome(L));
     if (/^\/help\b/.test(input)) return say(L.help);
+    if (/^\/(privacy|niyam|data)\b/i.test(input)) return say(L.privacy(PRIVACY_URL()));
+    if ((cmd = input.match(/^\/(shaam|evening)(?:@\w+)?\s*(.*)$/i))) {
+      const off = /^(band|off|stop|nahi|बंद|બંધ)/i.test(cmd[2].trim());
+      data.profile.evening = !off;
+      return say(off ? L.eveningOff : L.eveningOn);
+    }
     if (/^\/(bhasha|language|lang)\b/.test(input)) {
       const lang = parseLang(input.split(/\s+/)[1]);
       if (!lang) return say(L.langAsk);
       data.profile.language = lang;
+      data.profile.consentAt ||= store.nowIST().ts; // chose a language after reading the privacy line in the welcome
       if (!data.profile.shopName && !data.pending) {
         data.pending = { kind: 'onboard', createdAt: store.nowIST().ts };
         return say(t(lang).langSet, t(lang).askShop);
@@ -75,12 +84,11 @@ export function createHandler({ chat = provider.chat, transcribe = null, today =
     if (/^\/export\b/.test(input)) return say(...exportFiles(data, L));
     if (/^\/wapas\b|^\/restore\b/.test(input)) return { replies: [], restore: true, save: false };
     // slash commands from Telegram's menu — answered by code
-    let cmd;
     if ((cmd = input.match(/^\/(baaki|khata|balance)(?:@\w+)?\s*(.*)$/i))) return say(...(cmd[2] ? await khataReply(data, cmd[2], L) : [customersReply(data, L)]));
     if ((cmd = input.match(/^\/(statement|bill)(?:@\w+)?\s*(.*)$/i))) return say(...(cmd[2] ? await statementReply(data, { customer: cmd[2] }, L) : [L.askName]));
     if ((cmd = input.match(/^\/(hisaab|hisab|summary)(?:@\w+)?\s*(.*)$/i))) {
       const p = { kal: 'yesterday', yesterday: 'yesterday', hafta: 'week', week: 'week', mahina: 'month', month: 'month', sab: 'all', all: 'all' }[cmd[2].trim().toLowerCase()] || 'today';
-      return say(hisaabReply(data, { period: p }, L));
+      return say(hisaabReply(data, { period: p, today: today() }, L));
     }
     if (/^\/(customers|grahak)\b/i.test(input)) return say(customersReply(data, L));
     if ((cmd = input.match(/^\/?(?:undo|galti|cancel)\s+(\d{1,2})$/i))) return askUndo(data, L, Number(cmd[1]));
@@ -139,7 +147,7 @@ export function createHandler({ chat = provider.chat, transcribe = null, today =
     if (UNDO.test(input) && !image) return askUndo(data, L);
 
     if (!image) {
-      const quick = await quickQuery(data, input, L);
+      const quick = await quickQuery(data, input, L, today());
       if (quick) return say(...quick);
     }
     // the lines traders type most are parsed by code: no model, no hallucination, same card every time
@@ -186,6 +194,7 @@ export function createHandler({ chat = provider.chat, transcribe = null, today =
     try {
       res = await chat({ system: sys, messages, tools: TOOLS, images: image ? [image] : [] });
     } catch (err) {
+      if (err.message === 'busy') return { replies: [L.busy] }; // the day's shared model cap is used up
       console.error('[model]', err.message?.slice(0, 300));
       return { replies: [L.tryAgain] };
     }
@@ -208,7 +217,7 @@ export function createHandler({ chat = provider.chat, transcribe = null, today =
         if (changed) replies.push(t(data.profile.language).profileSaved);
       } else if (call.name === 'get_khata') replies.push(...(await khataReply(data, a.customer, L)));
       else if (call.name === 'statement') replies.push(...(await statementReply(data, a, L)));
-      else if (call.name === 'get_hisaab') replies.push(hisaabReply(data, a, L));
+      else if (call.name === 'get_hisaab') replies.push(hisaabReply(data, { ...a, today: today() }, L));
       else if (call.name === 'list_customers') replies.push(customersReply(data, L));
       else if (call.name === 'reply') replies.push(/\d/.test(a.text || '') || !a.text ? L.help : a.text); // numbers only ever come from code
     }
@@ -636,8 +645,7 @@ export function periodRange(period, today) {
   }
 }
 
-function hisaabReply(data, { period, from, to }, L) {
-  const today = store.nowIST().date;
+function hisaabReply(data, { period, from, to, today = store.nowIST().date }, L) {
   const valid = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x || '');
   const r = valid(from) ? { from, to: valid(to) ? to : from, label: valid(to) && to !== from ? `${from} – ${to}` : from } : periodRange(period, today);
   const h = ledger.hisaab(data, r);
@@ -673,18 +681,18 @@ function customersReply(data, L) {
 }
 
 // Common questions answered with zero model calls.
-async function quickQuery(data, input, L) {
+async function quickQuery(data, input, L, today) {
   const s = input.toLowerCase().replace(/[?？!.]+$/g, '').trim();
   let m;
   if ((m = s.match(/^(.+?)\s+(?:ka|ki|ke|का|की|के|चा|ची|ચા|નું|નો)\s+(baaki|baki|udhaar|khata|बाकी|खाता|બાકી|statement|bill|हिसाब)(?:\s+(?:kitna|kitni|hai|kya))*$/)) && (await findCustomer(data, m[1]))) {
     return /statement|bill|हिसाब/.test(m[2]) ? statementReply(data, { customer: m[1] }, L) : khataReply(data, m[1], L);
   }
   if (/^(aaj|today|आज|આજ)\S*\s*(ka|ki|cha|chi|no|nu|s)?\s*(hisaab|hisab|hishob|हिसाब|हिशोब|હિસાબ|summary|total)$/.test(s) || s === "today's summary")
-    return [hisaabReply(data, { period: 'today' }, L)];
-  if (/^(kal|yesterday|कल|काल)\S*\s*(ka|cha|chi)?\s*(hisaab|hisab|हिसाब|हिशोब|summary)$/.test(s)) return [hisaabReply(data, { period: 'yesterday' }, L)];
-  if (/^(is|iss|this)\s*(hafte|week|हफ्ते)\S*\s*(ka)?\s*(hisaab|hisab|हिसाब|summary)?$/.test(s)) return [hisaabReply(data, { period: 'week' }, L)];
-  if (/^(is|iss|this)\s*(mahine|month|महीने)\S*\s*(ka)?\s*(hisaab|hisab|हिसाब|summary)?$/.test(s)) return [hisaabReply(data, { period: 'month' }, L)];
-  if (/^(kaun ?kaun|kis kis|who owes|सब का बाकी|kiska baaki)/.test(s)) return [hisaabReply(data, { period: 'today' }, L)];
+    return [hisaabReply(data, { period: 'today', today }, L)];
+  if (/^(kal|yesterday|कल|काल)\S*\s*(ka|cha|chi)?\s*(hisaab|hisab|हिसाब|हिशोब|summary)$/.test(s)) return [hisaabReply(data, { period: 'yesterday', today }, L)];
+  if (/^(is|iss|this)\s*(hafte|week|हफ्ते)\S*\s*(ka)?\s*(hisaab|hisab|हिसाब|summary)?$/.test(s)) return [hisaabReply(data, { period: 'week', today }, L)];
+  if (/^(is|iss|this)\s*(mahine|month|महीने)\S*\s*(ka)?\s*(hisaab|hisab|हिसाब|summary)?$/.test(s)) return [hisaabReply(data, { period: 'month', today }, L)];
+  if (/^(kaun ?kaun|kis kis|who owes|सब का बाकी|kiska baaki)/.test(s)) return [hisaabReply(data, { period: 'today', today }, L)];
   if (/^(customers|grahak|ग्राहक|list)$/.test(s)) return [customersReply(data, L)];
   return null;
 }
@@ -704,8 +712,10 @@ function yesNo(text, L) {
 }
 
 function welcome(L) {
+  // the privacy line sits right above the language question: choosing a language is the go-ahead
+  const text = /\n\n[^\n]+$/.test(L.welcome) ? L.welcome.replace(/\n\n([^\n]+)$/, `\n${L.privacyLine}\n\n$1`) : `${L.welcome}\n${L.privacyLine}`;
   return {
-    text: L.welcome,
+    text,
     buttons: [
       [{ label: 'Hinglish', data: '/bhasha hinglish' }, { label: 'हिंदी', data: '/bhasha hi' }, { label: 'मराठी', data: '/bhasha mr' }],
       [{ label: 'ગુજરાતી', data: '/bhasha gu' }, { label: 'English', data: '/bhasha en' }],
@@ -745,6 +755,19 @@ function num(v) {
   if (v === null || v === undefined || v === '') return null;
   const n = typeof v === 'number' ? v : Number(String(v).replace(/[₹,\s]/g, ''));
   return Number.isFinite(n) ? n : null;
+}
+
+const PRIVACY_URL = () => process.env.MUNSHI_PRIVACY_URL ?? 'https://shiwans.github.io/Munshi/privacy.html';
+
+// Evening summary for one trader: today's hisaab, only if something was recorded today and it isn't switched off.
+export function eveningSummary(traderId, day = store.nowIST().date) {
+  if (!store.exists(traderId)) return null;
+  const data = store.load(traderId);
+  if (data.profile.evening === false) return null;
+  if (!data.entries.some((e) => e.date === day || e.ts?.startsWith(day))) return null;
+  const L = t(data.profile.language);
+  const h = hisaabReply(data, { from: day, to: day }, L);
+  return { text: `${L.eveningTitle}\n${h.text}\n\n${L.eveningHint}`, html: `<b>${esc(L.eveningTitle)}</b>\n${h.html}\n\n<i>${esc(L.eveningHint)}</i>` };
 }
 
 const defaultHandler = createHandler({ transcribe: whisper });
